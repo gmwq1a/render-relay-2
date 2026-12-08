@@ -63,7 +63,7 @@ const startedAt = Date.now();
 
 server.on('upgrade', (req, socket) => {
   const srcIp = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-  if (banned(srcIp)) return close();
+  if (banned(srcIp)) { try { socket.destroy(); } catch (e) {} return; }
   const m = req.url.match(/^\/([A-Za-z0-9]+)\/([A-Za-z0-9.\-]+):(\d{1,5})\/?$/);
   const close = () => { try { socket.destroy(); } catch (e) {} };
   if (!m) { log('REJECT badpath', srcIp); strike(srcIp); return close(); }
