@@ -76,19 +76,21 @@ server.on('upgrade', (req, socket) => {
   if (dayBytes > DAILY_LIMIT) { log('REJECT dailylimit', srcIp, 'target=' + host + ':' + port); return close(); }
   const cur = connByIp.get(srcIp) || 0;
   if (cur >= MAX_CONN_PER_IP) { log('REJECT toomany', srcIp, 'target=' + host + ':' + port); return close(); }
+  connByIp.set(srcIp, cur + 1);
+  let counted = true;
+  const release = () => { if (counted) { counted = false; connByIp.set(srcIp, Math.max(0, (connByIp.get(srcIp) || 1) - 1)); } };
 
   dns.lookup(host, { all: true }, (err, addrs) => {
     if (err || !addrs || !addrs.length || addrs.some(a => isPrivate(a.address))) {
       log('REJECT blockedhost', srcIp, 'target=' + host + ':' + port);
-      return close();
+      release(); return close();
     }
     const key2 = req.headers['sec-websocket-key'];
-    if (!key2) return close();
+    if (!key2) { release(); return close(); }
     const accept = crypto.createHash('sha1').update(key2 + WS_MAGIC).digest('base64');
     const upstream = net.connect(port, addrs[0].address, () => {
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
       log('CONNECT', srcIp, 'target=' + host + ':' + port);
-      connByIp.set(srcIp, (connByIp.get(srcIp) || 0) + 1);
       let buf = Buffer.alloc(0);
       socket.on('data', (chunk) => {
         count(chunk.length);
@@ -110,11 +112,11 @@ server.on('upgrade', (req, socket) => {
         }
       });
       upstream.on('data', (d) => { count(d.length); socket.write(encodeFrame(0x2, d)); });
-      const cleanup = () => { connByIp.set(srcIp, Math.max(0, (connByIp.get(srcIp) || 1) - 1)); upstream.destroy(); socket.destroy(); };
+      const cleanup = () => { release(); upstream.destroy(); socket.destroy(); };
       upstream.on('error', cleanup); upstream.on('close', cleanup);
       socket.on('error', cleanup); socket.on('close', cleanup);
     });
-    upstream.on('error', () => { log('REJECT connectfail', srcIp, 'target=' + host + ':' + port); close(); });
+    upstream.on('error', () => { log('REJECT connectfail', srcIp, 'target=' + host + ':' + port); release(); close(); });
   });
 });
 
