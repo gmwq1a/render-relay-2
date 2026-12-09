@@ -13,8 +13,8 @@ if (!SECRET || SECRET.length < 24) { console.error('RELAY_SECRET missing or shor
 const DAILY_LIMIT = 300 * 1024 * 1024; // 300 MB/day (UTC)
 const MONTHLY_LIMIT = 5 * 1024 * 1024 * 1024; // 5 GB/month hard cap (UTC), counts both directions; alert at 4 GB in __stats
 // counters are in memory: a restart or spin-down resets them, so uptimeSec in __stats shows resets
-const MAX_CONN_PER_IP = 5;
-const MAX_CONN_TOTAL = 20; // global cap: per-IP limits are useless behind rotating-IP egress
+const MAX_CONN_PER_IP = parseInt(process.env.MAX_CONN_PER_IP || '5', 10);
+const MAX_CONN_TOTAL = parseInt(process.env.MAX_CONN_TOTAL || '20', 10); // global cap: per-IP limits are useless behind rotating-IP egress
 
 let dayStart = Date.now();
 let totalConns = 0;
