@@ -14,8 +14,10 @@ const DAILY_LIMIT = 300 * 1024 * 1024; // 300 MB/day (UTC)
 const MONTHLY_LIMIT = 5 * 1024 * 1024 * 1024; // 5 GB/month hard cap (UTC), counts both directions; alert at 4 GB in __stats
 // counters are in memory: a restart or spin-down resets them, so uptimeSec in __stats shows resets
 const MAX_CONN_PER_IP = 5;
+const MAX_CONN_TOTAL = 20; // global cap: per-IP limits are useless behind rotating-IP egress
 
 let dayStart = Date.now();
+let totalConns = 0;
 let dayBytes = 0;
 let monthKey = new Date().toISOString().slice(0, 7);
 let monthBytes = 0;
@@ -62,7 +64,9 @@ const server = http.createServer((req, res) => {
 const startedAt = Date.now();
 
 server.on('upgrade', (req, socket) => {
-  const srcIp = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  // the edge proxy (Railway/Render/github.dev) appends the real client IP as the LAST XFF entry; earlier entries are client-controlled
+  const xff = req.headers['x-forwarded-for'];
+  const srcIp = (xff ? String(xff).split(',').pop().trim() : (req.socket.remoteAddress || '')).trim();
   if (banned(srcIp)) { try { socket.destroy(); } catch (e) {} return; }
   const m = req.url.match(/^\/([A-Za-z0-9]+)\/([A-Za-z0-9.\-]+):(\d{1,5})\/?$/);
   const close = () => { try { socket.destroy(); } catch (e) {} };
@@ -76,9 +80,11 @@ server.on('upgrade', (req, socket) => {
   if (dayBytes > DAILY_LIMIT) { log('REJECT dailylimit', srcIp, 'target=' + host + ':' + port); return close(); }
   const cur = connByIp.get(srcIp) || 0;
   if (cur >= MAX_CONN_PER_IP) { log('REJECT toomany', srcIp, 'target=' + host + ':' + port); return close(); }
+  if (totalConns >= MAX_CONN_TOTAL) { log('REJECT totalcap', srcIp, 'target=' + host + ':' + port); return close(); }
   connByIp.set(srcIp, cur + 1);
+  totalConns++;
   let counted = true;
-  const release = () => { if (counted) { counted = false; connByIp.set(srcIp, Math.max(0, (connByIp.get(srcIp) || 1) - 1)); } };
+  const release = () => { if (counted) { counted = false; totalConns = Math.max(0, totalConns - 1); connByIp.set(srcIp, Math.max(0, (connByIp.get(srcIp) || 1) - 1)); } };
 
   dns.lookup(host, { all: true }, (err, addrs) => {
     if (err || !addrs || !addrs.length || addrs.some(a => isPrivate(a.address))) {
